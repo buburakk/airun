@@ -1,0 +1,198 @@
+#!/bin/bash
+
+#
+# airun - AppImage Installer
+# This script standardizes the installation of AppImage applications by
+# organizing them in ~/Applications, renaming them consistently,
+# and creating a convenient symbolic link in ~/.local/bin.
+#
+
+# --- Configuration ---
+#
+# Exit immediately if a command exits with a non-zero status.
+#
+set -e
+
+# --- Global Variables ---
+#
+# Define constants at the top for clarity and easy modification.
+#
+readonly LOCAL_BIN="${HOME}/.local/bin"
+readonly APPS_BASE_DIR="${HOME}/Applications"
+
+# --- Style ---
+#
+# Define colors for output
+#
+readonly COLOR_TITLE='\033[0;93m'
+readonly COLOR_PROCESS='\033[0;94m'
+readonly COLOR_STATUS='\033[0;92m'
+readonly COLOR_ERROR='\033[0;91m'
+readonly NO_COLOR='\033[0m' # No Color
+
+# --- Functions ---
+#
+# Prints a formatted message.
+#
+# Arguments:
+#
+# 	$1: The color for the message.
+#   $2: The message text.
+#
+function log() {
+	local color="$1"
+	local message="$2"
+	echo -e "${color}${message}${NO_COLOR}"
+}
+
+# Ensures a given directory exists, creating it if necessary.
+#
+# Arguments:
+#
+#   $1: The directory path to check/create.
+#
+function ensure_directory_exists() {
+	local directory="$1"
+	if [ ! -d "${directory}" ]; then
+		log "${COLOR_PROCESS}" "Creating directory: ${directory}..."
+		mkdir -p "${directory}"
+	fi
+}
+
+# Gathers all necessary information from the user.
+#
+# Arguments:
+#
+#   None. Populates global variables for the app details.
+#
+function get_user_input() {
+	log "${COLOR_TITLE}" "--- Application Details ---"
+	# Ask for application directory name
+	#
+	read -p "Enter a short name for the application (e.g., 'chuchi', 'oiboingboing'): " APP_DIR_NAME
+	if [ -z "${APP_DIR_NAME}" ]; then
+		log "${COLOR_ERROR}" "Application name is required!"
+		exit 1
+	fi
+	# Ask for AppImage file name/location
+	#
+	read -e -p "Enter the name/path to the AppImage file: " APP_IMAGE_SOURCE
+	# Expand tilde (~) if present
+	#
+	if [[ "${APP_IMAGE_SOURCE}" == ~* ]]; then
+		APP_IMAGE_SOURCE="${APP_IMAGE_SOURCE/#~/$HOME}"
+	fi
+	if [ ! -f "${APP_IMAGE_SOURCE}" ]; then
+		log "${COLOR_ERROR}" "AppImage file not found at '${APP_IMAGE_SOURCE}'!"
+		exit 1
+	fi
+}
+
+# Sets up the required directory structure for the application.
+#
+# Arguments:
+#
+#   None. Uses global variables set by get_user_input.
+#
+function setup_directories() {
+	log "${COLOR_TITLE}" "--- Setting Up Directories ---"
+	ensure_directory_exists "${LOCAL_BIN}"
+	APP_DIR="${APPS_BASE_DIR}/${APP_DIR_NAME}"
+	ensure_directory_exists "${APP_DIR}"
+}
+
+# Copies, renames, and prepares the AppImage file.
+#
+# Arguments:
+#
+#   None. Uses global variables.
+#
+function process_appimage() {
+	log "${COLOR_TITLE}" "--- Processing AppImage ---"
+	# Copy AppImage file to its new home
+	#
+	log "${COLOR_PROCESS}" "Copying AppImage to ${APP_DIR}..."
+	cp "${APP_IMAGE_SOURCE}" "${APP_DIR}"
+	# Construct a new, standardized file name
+	#
+	local date_stamp
+	date_stamp=$(date +%d-%m-%Y)
+	local base_name
+	base_name=$(basename "${APP_IMAGE_SOURCE}")
+	NEW_APP_NAME="${APP_DIR_NAME}_${date_stamp}.AppImage"
+	APP_DESTINATION="${APP_DIR}/${NEW_APP_NAME}"
+	# Remove an old version if it exists
+	#
+	if [ -f "${APP_DESTINATION}" ]; then
+		log "${COLOR_PROCESS}" "An AppImage from today already exists. Removing the old one..."
+		rm "${APP_DESTINATION}"
+	fi
+	# Rename the copied AppImage
+	#
+	log "${COLOR_PROCESS}" "Renaming '${base_name}' to '${NEW_APP_NAME}'..."
+	mv "${APP_DIR}/${base_name}" "${APP_DESTINATION}"
+	# Make it executable
+	#
+	log "${COLOR_PROCESS}" "Making the AppImage executable..."
+	chmod +x "${APP_DESTINATION}"
+}
+
+# Handles the optional extraction of the AppImage and creates a symlink.
+#
+# Arguments:
+#
+#   None.
+#
+function handle_extraction_and_symlink() {
+	log "${COLOR_TITLE}" "--- Finalizing Installation ---"
+	while true; do
+		read -p "Do you want to extract the AppImage for better integration? [Y/n]: " RESP
+		# Default to 'no' if user just presses Enter
+		#
+		: "${RESP:=n}"
+		case "${RESP}" in
+			[yY]|[yY][eE][sS])
+				log "${COLOR_PROCESS}" "Extracting ${APP_DESTINATION}..."
+				# Change to the app directory to keep extracted files contained
+				#
+				(cd "${APP_DIR}" && "./${NEW_APP_NAME}" --appimage-extract > /dev/null 2>&1 && cd "${HOME}")
+				local apprun_path="${APP_DIR}/squashfs-root/AppRun"
+				if [ -f "${apprun_path}" ]; then
+					log "${COLOR_PROCESS}" "Creating symlink to extracted AppRun..."
+					ln -s -f "${apprun_path}" "${LOCAL_BIN}/${APP_DIR_NAME}"
+				else
+					log "${COLOR_ERROR}" "Extraction failed or AppRun not found. No symlink created."
+				fi
+				break
+				;;
+      		[nN]|[nN][oO])
+				# If not extracting, link directly to the AppImage file
+				#
+        		log "${COLOR_PROCESS}" "Creating symlink directly to AppImage..."
+        		ln -s -f "${APP_DESTINATION}" "${LOCAL_BIN}/${APP_DIR_NAME}"
+				# Create .home and .config directories for portable data storage
+				#
+				log "${COLOR_PROCESS}" "Creating .home and .config directories for portable data..."
+				mkdir -p "${APP_DESTINATION}.home" "${APP_DESTINATION}.config"
+				break
+				;;
+			*)
+				log "${COLOR_ERROR}" "Invalid response. Please answer 'y', 'Y', 'yes', 'yEs'."
+				;;
+		esac
+	done
+}
+
+
+# --- Main Execution ---
+#
+function main() {
+	get_user_input
+	setup_directories
+	process_appimage
+	handle_extraction_and_symlink
+	log "${COLOR_STATUS}" "\nInstallation complete!"
+	log "${COLOR_STATUS}" "You can now run the application by typing: ${APP_DIR_NAME}"
+}
+
+main

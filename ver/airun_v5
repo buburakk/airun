@@ -1,0 +1,113 @@
+#!/bin/bash
+
+# Exit on error
+set -e
+
+# User-specific bin directory to store airun command and application symlinks
+LOCAL_BIN="${HOME}/.local/bin"
+
+# Ensure ~/.local/bin exists
+if [ ! -d "${LOCAL_BIN}" ]; then
+  echo "Creating directory: ${LOCAL_BIN}..."
+  mkdir -p "${LOCAL_BIN}"
+fi
+
+# Ask for application directory name
+read -p "Enter application directory name: " APP_DIR_NAME
+if [ -z "${APP_DIR_NAME}" ]; then
+  echo "Application directory name is required!"
+  exit 1
+fi
+
+# Create application-specific subdirectory to store AppImage
+APP_DIR="${HOME}/Applications/${APP_DIR_NAME}"
+
+# Create application-specific subdirectory only if it doesn't exist
+if [ ! -d "${APP_DIR}" ]; then
+  echo "Creating directory: ${APP_DIR}..."
+  mkdir -p "${APP_DIR}"
+fi
+
+# Ask for AppImage file name/location
+read -p "Enter AppImage name/location: " APP_IMAGE
+
+if [[ "${APP_IMAGE}" == ~* ]]; then
+  APP_IMAGE="${APP_IMAGE/#~/$HOME}"
+  if [ ! -f "${APP_IMAGE}" ]; then
+    echo "AppImage file not found!"
+    exit 1
+  fi
+elif [ ! -f "${APP_IMAGE}" ]; then
+  echo "AppImage file not found!"
+  exit 1
+fi
+
+# Copy AppImage file to its directory
+echo "Copying AppImage file..."
+cp "${APP_IMAGE}" "${APP_DIR}"
+
+# Ask for application name
+read -p "Enter application name: " APP_NAME
+if [ -z "${APP_NAME}" ]; then
+  echo "Application name is required!"
+  exit 1
+fi
+
+# Get today's date in dd-mm-yyyy format
+DATE=$(date +%d-%m-%Y)
+
+# Construct new  file name and destination path
+NEW_NAME="${APP_NAME}_${DATE}.AppImage"
+APP_DESTINATION="${APP_DIR}/${NEW_NAME}"
+
+# Check if file already exists and remove it
+if [ -f "${APP_DESTINATION}" ]; then
+  echo "An AppImage already exists. Removing it..."
+  rm -v --preserve-root=all "${APP_DESTINATION}"
+fi
+
+# Get AppImage file name
+BASE_NAME=$(basename "${APP_IMAGE}")
+
+# Rename AppImage file name
+echo "Renaming AppImage..."
+mv "${APP_DIR}/${BASE_NAME}" "${APP_DESTINATION}"
+
+# Make it executable
+echo "Creating executable..."
+chmod +x "${APP_DESTINATION}"
+
+# Extract AppImage
+while true; do
+  read -p "Do you want to extract ${APP_DESTINATION}? [y/N]: " RESP
+  if [[ -z "${RESP}" ]]; then
+    # Create AppImage.home and AppImage.config directories
+    echo "Creating AppImage.home and AppImage.config directories: At ${APP_DIR}..."
+    mkdir -p "${APP_DESTINATION}.home" "${APP_DESTINATION}.config"
+    exit 0
+  fi
+  case "${RESP}" in
+    [yY]|[yY][eE][sS])
+      echo "Extracting ${APP_DESTINATION}..."
+      cd "${APP_DIR}"
+      "./${NEW_NAME}" --appimage-extract > /dev/null 2>&1
+      cd "${HOME}"
+      break
+      ;;
+    [nN]|[nN][oO])
+      # Create AppImage.home and AppImage.config directories
+      echo "Creating AppImage.home and AppImage.config directories: At ${APP_DIR}..."
+      mkdir -p "${APP_DESTINATION}.home" "${APP_DESTINATION}.config"
+      exit 0
+      ;;
+    *)
+      echo "Please answer properly! E.g., y, Y, yes, yEs, etc."
+      ;;
+  esac
+done
+
+APP_LINK="${HOME}/.local/bin/${APP_NAME}"
+
+# Create the symlink only if it doesn't already exist
+echo "Creating symlink: ${APP_LINK} -> ${APP_DIR}/squashfs-root/AppRun..."
+ln -s -f "${APP_DIR}/squashfs-root/AppRun" "${APP_LINK}"
